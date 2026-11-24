@@ -1,0 +1,28 @@
+
+PL/SQL procedure successfully completed.
+
+
+View created.
+
+
+View created.
+
+
+View created.
+
+
+Package created.
+
+
+Package body created.
+
+No errors.
+No errors.
+
+PL/SQL procedure successfully completed.
+
+PASS partial reservations, partial ship, FIFO replenishment, replay conflict,
+cancellation and movement reconciliation
+
+PL/SQL procedure successfully completed.
+

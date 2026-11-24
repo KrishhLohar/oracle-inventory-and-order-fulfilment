@@ -1,0 +1,8 @@
+PASS APEX viewer denied, operator reaches command validation, parsing schema
+cannot delete movements
+
+PL/SQL procedure successfully completed.
+
+
+Rollback complete.
+

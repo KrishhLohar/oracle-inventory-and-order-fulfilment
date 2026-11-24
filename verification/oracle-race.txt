@@ -1,0 +1,2 @@
+Observed session B blocked by a valid Oracle blocking session.
+PASS last-unit race conserved stock, with second order backordered

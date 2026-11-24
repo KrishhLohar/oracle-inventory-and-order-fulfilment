@@ -1,0 +1,107 @@
+whenever sqlerror exit sql.sqlcode rollback
+set define off
+set serveroutput on
+
+alter session set current_schema=APEX_240200;
+
+declare
+  c_app constant number := 100;
+  c_page constant number := 1;
+  c_options constant varchar2(1000) :=
+    'STATIC:Create order;ORDER,Add order line;ADD_LINE,Receive stock;RECEIVE,Ship reserved units;SHIP,Cancel order line;CANCEL,Register product;PRODUCT,Register location;LOCATION';
+  v_commands number;
+  v_dashboard number;
+  v_button number;
+  v_button_template number;
+  v_region_template number;
+  v_page_template number;
+  v_label number;
+  v_page_count number;
+  v_count number;
+  procedure field(p_suffix varchar2,p_label varchar2,p_seq number,p_type varchar2 default 'NATIVE_TEXT_FIELD',
+                  p_max number default 80,p_lov varchar2 default null) is
+  begin
+    wwv_flow_imp_page.create_page_item(
+      p_flow_id=>c_app,p_flow_step_id=>c_page,p_name=>'P1_'||p_suffix,p_item_plug_id=>v_commands,
+      p_item_sequence=>p_seq,p_display_as=>p_type,p_prompt=>p_label,p_field_template=>to_char(v_label),
+      p_cMaxlength=>p_max,p_lov=>p_lov
+    );
+  end;
+begin
+  apex_util.set_workspace('FULFILMENT');
+  select count(*) into v_count from apex_applications where application_id=c_app;
+  if v_count<>1 then
+    raise_application_error(-20100,'Create the blank Universal Theme app 100 in the FULFILMENT workspace.');
+  end if;
+  select default_page_template,default_region_template,default_button_template,default_label_template
+    into v_page_template,v_region_template,v_button_template,v_label
+    from wwv_flow_themes where flow_id=c_app and theme_id=42;
+  select count(*) into v_page_count from wwv_flow_steps where flow_id=c_app and id=c_page;
+
+  select count(*) into v_count from apex_appl_acl_roles where application_id=c_app and role_static_id='OPERATOR';
+  if v_count=0 then
+    wwv_flow_imp_shared.create_acl_role(p_id=>wwv_flow_id.next_val,p_flow_id=>c_app,
+      p_static_id=>'OPERATOR',p_name=>'Warehouse operator');
+  end if;
+  if v_page_count>0 then
+    wwv_flow_imp_page.remove_page(p_flow_id=>c_app,p_page_id=>c_page);
+  end if;
+  wwv_flow_imp_page.create_page(
+    p_flow_id=>c_app,p_id=>c_page,p_name=>'Warehouse operations',p_step_title=>'Warehouse operations',
+    p_alias=>'WAREHOUSE',p_step_template=>v_page_template,p_page_is_public_y_n=>'N',p_protection_level=>'C',
+    p_inline_css=>__DASHBOARD_CSS__,p_javascript_code_onload=>__WAREHOUSE_SCRIPT__
+  );
+  v_dashboard := wwv_flow_id.next_val;
+  v_commands := wwv_flow_id.next_val;
+  v_button := wwv_flow_id.next_val;
+  wwv_flow_imp_page.create_page_plug(
+    p_flow_id=>c_app,p_page_id=>c_page,p_id=>v_dashboard,p_plug_name=>'Warehouse dashboard',
+    p_plug_display_sequence=>10,p_plug_source_type=>'NATIVE_DYNAMIC_CONTENT',p_function_body_language=>'PLSQL',
+    p_plug_template=>v_region_template,
+    p_plug_source=>'return fulfilment_screen.dashboard;',p_lazy_loading=>false
+  );
+  wwv_flow_imp_page.create_page_plug(
+    p_flow_id=>c_app,p_page_id=>c_page,p_id=>v_commands,p_plug_name=>'Apply a warehouse operation',
+    p_plug_template=>v_region_template,p_plug_display_sequence=>20,p_plug_source_type=>'NATIVE_STATIC',
+    p_region_name=>'warehouse-actions',p_plug_display_condition_type=>'FUNCTION_BODY',
+    p_plug_display_when_condition=>'return fulfilment_screen.can_operate;',
+    p_plug_source=>'For shipping and cancellation, use the line ID in the order queue.'
+  );
+  field('OPERATION','Operation',10,'NATIVE_SELECT_LIST',15,c_options);
+  field('REASON','Reason',20,'NATIVE_TEXT_FIELD',240);
+  field('ORDER','Order reference',30,'NATIVE_TEXT_FIELD',48);
+  field('CUSTOMER','Customer reference',40);
+  field('SKU','Product SKU',50,'NATIVE_TEXT_FIELD',40);
+  field('LOCATION','Location code',60,'NATIVE_TEXT_FIELD',40);
+  field('LINE','Line ID / line number',70,'NATIVE_NUMBER_FIELD',15);
+  field('QUANTITY','Quantity',80,'NATIVE_NUMBER_FIELD',7);
+  field('NAME','Product or location name',90,'NATIVE_TEXT_FIELD',120);
+  wwv_flow_imp_page.create_page_item(
+    p_flow_id=>c_app,p_flow_step_id=>c_page,p_name=>'P1_REQUEST',p_item_plug_id=>v_commands,
+    p_item_sequence=>100,p_display_as=>'NATIVE_HIDDEN',p_item_default=>'rawtohex(sys_guid())',
+    p_item_default_type=>'EXPRESSION',p_item_default_language=>'PLSQL'
+  );
+  wwv_flow_imp_page.create_page_button(
+    p_flow_id=>c_app,p_flow_step_id=>c_page,p_id=>v_button,p_button_sequence=>110,p_button_plug_id=>v_commands,
+    p_button_name=>'APPLY_OPERATION',p_button_image_alt=>'Apply operation',p_button_action=>'SUBMIT',
+    p_button_is_hot=>'Y',p_button_template_id=>v_button_template
+  );
+  wwv_flow_imp_page.create_page_process(
+    p_flow_id=>c_app,p_flow_step_id=>c_page,p_process_sequence=>30,p_process_point=>'AFTER_SUBMIT',
+    p_process_name=>'Apply warehouse operation',p_process_type=>'NATIVE_PLSQL',p_process_clob_language=>'PLSQL',
+    p_process_when_button_id=>v_button,p_error_display_location=>'INLINE_IN_NOTIFICATION',
+    p_process_success_message=>'Warehouse operation saved.',
+    p_process_sql_clob=>q'[
+      fulfilment_screen.submit_operation(:P1_OPERATION,:P1_REQUEST,:P1_REASON,:P1_SKU,:P1_LOCATION,
+        :P1_ORDER,:P1_CUSTOMER,:P1_LINE,:P1_QUANTITY,:P1_NAME);
+    ]'
+  );
+  wwv_flow_imp_page.create_page_branch(
+    p_flow_id=>c_app,p_flow_step_id=>c_page,p_branch_name=>'Refresh warehouse dashboard',
+    p_branch_action=>'f?p=&APP_ID.:1:&SESSION.::&DEBUG.:1&success_msg=#SUCCESS_MSG#',
+    p_branch_point=>'AFTER_PROCESSING',p_branch_type=>'REDIRECT_URL',p_branch_sequence=>10,
+    p_branch_when_button_id=>v_button
+  );
+end;
+/
+commit;
